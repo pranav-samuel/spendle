@@ -1,10 +1,10 @@
+import { SafeAreaView } from 'react-native-safe-area-context';
 import React, { useState, useEffect } from 'react';
 import {
   StyleSheet,
   Text,
   View,
   TouchableOpacity,
-  SafeAreaView,
   Alert,
 } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
@@ -17,7 +17,7 @@ export default function ProfileScreen() {
   useEffect(() => {
     supabase.auth.getSession().then(({ data: { session } }) => {
       setEmail(session?.user?.email || '');
-    });
+    }).catch(error => Alert.alert('Could not load profile', error.message));
   }, []);
 
   const handleSignOut = () => {
@@ -27,15 +27,17 @@ export default function ProfileScreen() {
         text: 'Sign out',
         style: 'destructive',
         onPress: async () => {
-          const { error } = await supabase.auth.signOut();
-          if (error) Alert.alert('Error', error.message);
+          try {
+            const { error } = await supabase.auth.signOut();
+            if (error) throw error;
+          } catch (error) { Alert.alert('Could not sign out', error.message); }
         },
       },
     ]);
   };
 
   return (
-    <SafeAreaView style={s.container}>
+    <SafeAreaView edges={['top', 'left', 'right']} style={s.container}>
       <View style={s.content}>
         <Text style={s.pageTitle}>Profile</Text>
 
@@ -51,13 +53,13 @@ export default function ProfileScreen() {
 
         {/* settings rows, they dont do anythign rn but will update */}
         <View style={s.card}>
-          <TouchableOpacity style={s.row} activeOpacity={0.7}>
+          <TouchableOpacity style={s.row} activeOpacity={0.7} onPress={() => Alert.alert("Notifications", "Spendle does not send notifications yet.")}>
             <Ionicons name="notifications-outline" size={20} color={C.sub} />
             <Text style={s.rowText}>Notifications</Text>
             <Ionicons name="chevron-forward" size={16} color={C.muted} />
           </TouchableOpacity>
           <View style={s.divider} />
-          <TouchableOpacity style={s.row} activeOpacity={0.7}>
+          <TouchableOpacity style={s.row} activeOpacity={0.7} onPress={() => Alert.alert("Help & feedback", "Choose a clear USD receipt photo under 10 MB, review the extracted details, then confirm. If scanning fails, check your connection and try a JPEG or PNG image.")}>
             <Ionicons name="help-circle-outline" size={20} color={C.sub} />
             <Text style={s.rowText}>Help &amp; feedback</Text>
             <Ionicons name="chevron-forward" size={16} color={C.muted} />

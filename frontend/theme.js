@@ -46,4 +46,4 @@ export const R = {
 
 // keep avatar color
 export const storeColor = (name = '') =>
-  C.avatars[name.charCodeAt(0) % C.avatars.length];
+  C.avatars[(String(name || '?').charCodeAt(0) || 0) % C.avatars.length];

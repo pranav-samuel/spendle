@@ -1,4 +1,5 @@
-import React, { useState } from 'react';
+import { SafeAreaView } from 'react-native-safe-area-context';
+import React, { useRef, useState } from 'react';
 import {
   StyleSheet,
   Text,
@@ -6,11 +7,11 @@ import {
   TextInput,
   ScrollView,
   TouchableOpacity,
-  SafeAreaView,
   Alert,
 } from 'react-native';
 import { supabase } from '../supabaseClient';
 import { C, F, R } from '../theme';
+import { receiptPayload } from '../lib/receipt';
 
 // labeled input with dark styling
 function Field({ label, value, onChangeText, placeholder, keyboardType, multiline }) {
@@ -32,7 +33,11 @@ function Field({ label, value, onChangeText, placeholder, keyboardType, multilin
 
 //prefilled form + supabase save
 export default function ReviewScreen({ route, navigation }) {
-  const { receiptData } = route.params;
+  const receiptData = route.params?.receiptData || {};
+  const [saving, setSaving] = useState(false);
+  const savingRef = useRef(false);
+  const savedRef = useRef(false);
+  const requestId = useRef(`${Date.now()}-${Math.random().toString(36).slice(2)}-${Math.random().toString(36).slice(2)}`);
 
   // initialize everything
   const [storeName, setStoreName] = useState(receiptData.store_name || '');
@@ -40,9 +45,10 @@ export default function ReviewScreen({ route, navigation }) {
   const [purchaseTime, setPurchaseTime] = useState(receiptData.purchase_time || '');
   const [location, setLocation] = useState(receiptData.location || '');
   const [discountTotal, setDiscountTotal] = useState(String(receiptData.discount_total ?? ''));
-  const [totalAmount, setTotalAmount] = useState(String(receiptData.total_amount || ''));
+  const [totalAmount, setTotalAmount] = useState(String(receiptData.total_amount ?? ''));
+  const [taxTotal, setTaxTotal] = useState(String(receiptData.tax_total ?? ''));
   const [items, setItems] = useState(
-    receiptData.items.map((item, index) => ({ ...item, id: String(index + 1) }))
+    (Array.isArray(receiptData.items) ? receiptData.items : []).map((item, index) => ({ ...item, id: String(index + 1) }))
   );
 
   // deal with change of items
@@ -50,63 +56,41 @@ export default function ReviewScreen({ route, navigation }) {
     setItems(prev =>
       prev.map(item => {
         if (item.id !== id) return item;
-        return { ...item, [field]: field === 'quantity' ? parseInt(value) || 0 : value };
+        return { ...item, [field]: value };
       })
     );
   };
 
   // upload to supabase
   const saveReceiptToSupabase = async () => {
-    if (!storeName || !purchaseDate || !totalAmount) {
-      Alert.alert('Hold on', 'Please fill Store Name, Date, and Total.');
-      return;
-    }
-
+    if (savingRef.current || savedRef.current) return;
+    savingRef.current = true;
+    setSaving(true);
     try {
-      const { data: { session } } = await supabase.auth.getSession();
-
-      const { data: receiptRow, error: receiptError } = await supabase
-        .from('receipts')
-        .insert([{
-          user_id: session.user.id,
-          store_name: storeName,
-          purchase_date: purchaseDate,
-          purchase_time: purchaseTime || null,
-          location: location || null,
-          discount_total: parseFloat(discountTotal) || 0.00,
-          total_amount: parseFloat(totalAmount) || 0.00,
-        }])
-        .select();
-
-      if (receiptError) throw receiptError;
-      const newReceiptId = receiptRow[0].id;
-
-      const itemsToInsert = items.map(item => ({
-        receipt_id: newReceiptId,
-        raw_item_name: item.raw_item_name,
-        standard_name: item.standard_name,
-        category: item.category,
-        quantity: item.quantity,
-        package_size: item.package_size || 1,
-        weight: item.weight || null,
-        discount: parseFloat(item.discount) || 0.00,
-        price: parseFloat(item.price) || 0.00,
-      }));
-
-      const { error: itemsError } = await supabase.from('receipt_items').insert(itemsToInsert);
-      if (itemsError) throw itemsError;
-
+      if (receiptData.currency && receiptData.currency !== 'USD') {
+        throw new Error('This MVP supports USD receipts only.');
+      }
+      const payload = receiptPayload({ storeName, purchaseDate, purchaseTime, location,
+        discountTotal, totalAmount, taxTotal }, items);
+      const { data: { session }, error: sessionError } = await supabase.auth.getSession();
+      if (sessionError) throw sessionError;
+      if (!session) throw new Error('Please sign in again before saving.');
+      const { error } = await supabase.rpc('save_receipt', { payload, request_id: requestId.current });
+      if (error) throw error;
+      savedRef.current = true;
       Alert.alert('Saved', 'Receipt added to Spendle.', [
-        { text: 'Done', onPress: () => navigation.navigate('Main') },
+        { text: 'Done', onPress: () => navigation.popTo('Main', { screen: 'Home' }) },
       ]);
     } catch (error) {
-      console.error(error);
-      Alert.alert('Database Error', error.message);
+      Alert.alert('Could not save', error.message);
+    } finally {
+      savingRef.current = false;
+      setSaving(false);
     }
   };
 
   return (
-    <SafeAreaView style={s.container}>
+    <SafeAreaView edges={['left', 'right', 'bottom']} style={s.container}>
       <ScrollView
         contentContainerStyle={s.scroll}
         showsVerticalScrollIndicator={false}
@@ -120,6 +104,7 @@ export default function ReviewScreen({ route, navigation }) {
           <Field label="Time" value={purchaseTime} onChangeText={setPurchaseTime} placeholder="HH:MM am/pm" />
           <Field label="Location" value={location} onChangeText={setLocation} placeholder="Store address" multiline />
           <Field label="Discounts ($)" value={discountTotal} onChangeText={setDiscountTotal} placeholder="0.00" keyboardType="numeric" />
+          <Field label="Tax ($, optional)" value={taxTotal} onChangeText={setTaxTotal} placeholder="Unknown" keyboardType="decimal-pad" />
           <Field label="Total ($)" value={totalAmount} onChangeText={setTotalAmount} placeholder="0.00" keyboardType="numeric" />
         </View>
 
@@ -164,8 +149,8 @@ export default function ReviewScreen({ route, navigation }) {
         ))}
 
         {/* confirm button */}
-        <TouchableOpacity style={s.confirmBtn} onPress={saveReceiptToSupabase} activeOpacity={0.85}>
-          <Text style={s.confirmBtnText}>Confirm &amp; save</Text>
+        <TouchableOpacity style={[s.confirmBtn, saving && { opacity: 0.5 }]} disabled={saving || savedRef.current} onPress={saveReceiptToSupabase} activeOpacity={0.85}>
+          <Text style={s.confirmBtnText}>{saving ? 'Saving...' : savedRef.current ? 'Saved' : 'Confirm & save'}</Text>
         </TouchableOpacity>
 
       </ScrollView>

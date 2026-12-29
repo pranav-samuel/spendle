@@ -1,38 +1,31 @@
+"""Optional CLI: python main.py receipt.jpg [--save --request-id unique-id]."""
+import argparse
 import json
 import os
+from pathlib import Path
 from dotenv import load_dotenv
-load_dotenv()
+
+load_dotenv(Path(__file__).with_name('.env'))
 from backend.ocr.extract_text import extract_text_from_image
 from backend.nlp.parse_receipt import send_text_to_gemini
 from backend.supabase.upload_to_supabase import upload_receipt
 
-load_dotenv()
-
-IMAGE_PATH = "/Users/pranavsamuel/Downloads/walmart_receipt.png"
 
 def main():
-    print("⏳ Step 1: Extracting structural text with Document AI...")
-    try:
-        ocr_text = extract_text_from_image(IMAGE_PATH)
-        print("✅ Extracted OCR Text from Document AI successfully!")
-    except Exception as e:
-        print(f"❌ Document AI Processing failed: {e}")
-        return
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('image', type=Path)
+    parser.add_argument('--save', action='store_true')
+    parser.add_argument('--request-id', help='Reuse the same ID when retrying a save')
+    args = parser.parse_args()
+    if not args.image.is_file():
+        parser.error('Image file does not exist')
+    if args.save and not os.getenv('SUPABASE_ACCESS_TOKEN'):
+        parser.error('Set SUPABASE_ACCESS_TOKEN to a signed-in user access token to save')
+    data = send_text_to_gemini(extract_text_from_image(str(args.image)))
+    print(json.dumps(data, indent=2))
+    if args.save:
+        print('Saved receipt:', upload_receipt(data, os.environ['SUPABASE_ACCESS_TOKEN'], args.request_id))
 
-    print("\n⏳ Step 2: Normalizing text via Gemini Enterprise...")
-    try:
-        parsed_receipt_dict = send_text_to_gemini(ocr_text)
-        print("✅ Gemini Structured Data successfully parsed using Pydantic!")
-    except Exception as e:
-        print(f"❌ Gemini processing failed: {e}")
-        return
 
-    print("\n⏳ Step 3: Saving relational receipt tables to Supabase...")
-    try:
-        upload_receipt(parsed_receipt_dict)
-        print("🎉 Success! Receipt records and analytical line items are live in Supabase.")
-    except Exception as e:
-        print(f"❌ Supabase execution failed: {e}")
-
-if __name__ == "__main__":
+if __name__ == '__main__':
     main()

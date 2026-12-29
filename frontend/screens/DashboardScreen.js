@@ -1,18 +1,20 @@
-import React, { useState, useEffect, useCallback } from 'react';
+import { SafeAreaView } from 'react-native-safe-area-context';
+import React, { useState, useCallback } from 'react';
 import {
   StyleSheet,
   Text,
   View,
   ScrollView,
   TouchableOpacity,
-  SafeAreaView,
   ActivityIndicator,
   RefreshControl,
+  Alert,
 } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { useFocusEffect } from '@react-navigation/native';
 import { supabase } from '../supabaseClient';
 import { C, F, R, storeColor } from '../theme';
+import { formatReceiptDate } from '../lib/receipt';
 
 function StoreAvatar({ name = '' }) {
   return (
@@ -42,21 +44,46 @@ export default function DashboardScreen({ navigation }) {
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
 
+  const [errorMessage, setErrorMessage] = useState('');
+  const [receiptCount, setReceiptCount] = useState(0);
+
   // recieve all receipts in a list on dashboard page
   const fetchReceipts = async () => {
-    const { data } = await supabase
-      .from('receipts')
-      .select('id, store_name, purchase_date, total_amount, discount_total')
-      .order('created_at', { ascending: false })
-      .limit(5);
-
-    if (data) {
-      setReceipts(data);
-      setMonthTotal(data.reduce((sum, r) => sum + (r.total_amount || 0), 0));
-      setSavedTotal(data.reduce((sum, r) => sum + (r.discount_total || 0), 0));
+    try {
+      setErrorMessage('');
+      const { data: { session }, error: sessionError } = await supabase.auth.getSession();
+      if (sessionError) throw sessionError;
+      if (!session) throw new Error('Please sign in again.');
+      const [recent, totals] = await Promise.all([
+        supabase.from('receipts')
+          .select('id, store_name, purchase_date, total_amount, discount_total')
+          .eq('user_id', session.user.id).order('created_at', { ascending: false }).limit(5),
+        supabase.rpc('receipt_totals'),
+      ]);
+      if (recent.error) throw recent.error;
+      if (totals.error) throw totals.error;
+      setReceipts(recent.data || []);
+      const summary = totals.data?.[0];
+      setMonthTotal(Number(summary?.total_amount || 0));
+      setSavedTotal(Number(summary?.discount_total || 0));
+      setReceiptCount(Number(summary?.receipt_count || 0));
+    } catch (error) {
+      setErrorMessage(error.message || 'Could not load receipts. Pull down to retry.');
+    } finally {
+      setLoading(false);
+      setRefreshing(false);
     }
-    setLoading(false);
-    setRefreshing(false);
+  };
+
+  const showReceipt = async (receipt) => {
+    try {
+      const { data, error } = await supabase.from('receipt_items')
+        .select('standard_name, quantity, price').eq('receipt_id', receipt.id);
+      if (error) throw error;
+      Alert.alert(receipt.store_name, `${formatReceiptDate(receipt.purchase_date)} · $${Number(receipt.total_amount).toFixed(2)}\n\n${data.map(item => `${item.quantity} × ${item.standard_name} — $${Number(item.price).toFixed(2)}`).join('\n')}`);
+    } catch (error) {
+      Alert.alert('Could not load receipt', error.message);
+    }
   };
 
   // re-fetch every time the home tab comes into focus
@@ -74,14 +101,9 @@ export default function DashboardScreen({ navigation }) {
   // only 2 decimals for cents
   const fmt = (n) => `$${Number(n).toFixed(2)}`;
 
-  const formatDate = (dateStr) => {
-    if (!dateStr) return '';
-    const d = new Date(dateStr);
-    return d.toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
-  };
 
   return (
-    <SafeAreaView style={s.container}>
+    <SafeAreaView edges={['top', 'left', 'right']} style={s.container}>
       <ScrollView
         contentContainerStyle={s.scroll}
         refreshControl={
@@ -103,16 +125,17 @@ export default function DashboardScreen({ navigation }) {
         <Text style={s.pageTitle}>Overview</Text>
         <Text style={s.pageSubtitle}>Your spending at a glance</Text>
 
+        {errorMessage ? <Text accessibilityRole="alert" style={{ color: C.danger, marginVertical: 12 }}>{errorMessage} Pull down to retry.</Text> : null}
         {/* 2-col stat cards */}
         <View style={s.statsRow}>
           <StatCard
-            label="Recent total"
-            value={loading ? '—' : fmt(monthTotal)}
-            sub={`${receipts.length} receipt${receipts.length !== 1 ? 's' : ''}`}
+            label="Total spent"
+            value={loading || errorMessage ? '—' : fmt(monthTotal)}
+            sub={`${receiptCount} receipt${receiptCount !== 1 ? 's' : ''}`}
           />
           <StatCard
             label="Total saved"
-            value={loading ? '—' : fmt(savedTotal)}
+            value={loading || errorMessage ? '—' : fmt(savedTotal)}
             sub="discounts applied"
           />
         </View>
@@ -139,7 +162,7 @@ export default function DashboardScreen({ navigation }) {
 
         {loading ? (
           <ActivityIndicator color={C.gold} style={{ marginTop: 32 }} />
-        ) : receipts.length === 0 ? (
+        ) : errorMessage ? null : receipts.length === 0 ? (
           <View style={s.emptyState}>
             <Text style={s.emptyIcon}>🧾</Text>
             <Text style={s.emptyText}>No receipts yet</Text>
@@ -147,17 +170,17 @@ export default function DashboardScreen({ navigation }) {
           </View>
         ) : (
           receipts.map((r, i) => (
-            <View key={r.id} style={[s.receiptRow, i === receipts.length - 1 && { borderBottomWidth: 0 }]}>
+            <TouchableOpacity accessibilityRole="button" onPress={() => showReceipt(r)} key={r.id} style={[s.receiptRow, i === receipts.length - 1 && { borderBottomWidth: 0 }]}>
               <StoreAvatar name={r.store_name} />
               <View style={s.receiptMeta}>
                 <Text style={s.receiptStore} numberOfLines={1}>{r.store_name}</Text>
-                <Text style={s.receiptDate}>{formatDate(r.purchase_date)}</Text>
+                <Text style={s.receiptDate}>{formatReceiptDate(r.purchase_date)}</Text>
               </View>
               <View style={s.receiptRight}>
                 <Text style={s.receiptAmount}>{fmt(r.total_amount)}</Text>
                 <Ionicons name="chevron-forward" size={14} color={C.muted} style={{ marginTop: 2 }} />
               </View>
-            </View>
+            </TouchableOpacity>
           ))
         )}
 

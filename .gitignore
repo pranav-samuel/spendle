@@ -3,3 +3,9 @@ venv/
 __pycache__/
 *.pyc
 *.pyo
+.env.*
+!.env.example
+.DS_Store
+structured_receipt.json
+*credentials*.json
+service-account*.json

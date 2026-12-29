@@ -22,7 +22,10 @@ def extract_text_from_image(image_path: str) -> str:
     raw_document = documentai.RawDocument(content=content, mime_type=mime_type or "image/jpeg")
     request = documentai.ProcessRequest(name=processor_path, raw_document=raw_document)
     
-    response = client.process_document(request=request)
+    try:
+        response = client.process_document(request=request, timeout=60)
+    finally:
+        client.transport.close()
     
     
     if not response.document.text:

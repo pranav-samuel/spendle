@@ -1,3 +1,4 @@
+import { SafeAreaView } from 'react-native-safe-area-context';
 import React, { useState } from 'react';
 import {
   StyleSheet,
@@ -5,7 +6,6 @@ import {
   View,
   TextInput,
   TouchableOpacity,
-  SafeAreaView,
   Alert,
   ActivityIndicator,
   KeyboardAvoidingView,
@@ -27,25 +27,27 @@ export default function AuthScreen() {
       return;
     }
     setLoading(true);
-    const { error } = await supabase.auth.signInWithPassword({ email, password });
-    if (error) Alert.alert('Sign In Failed', error.message);
-    setLoading(false);
+    try {
+      const { error } = await supabase.auth.signInWithPassword({ email: email.trim(), password });
+      if (error) throw error;
+    } catch (error) {
+      Alert.alert('Sign in failed', error.message);
+    } finally { setLoading(false); }
   };
 
-  // sign up page
   const handleSignUp = async () => {
-    if (!email || !password) {
-      Alert.alert('Missing fields', 'Please enter your email and password.');
+    if (!email.trim() || password.length < 8) {
+      Alert.alert('Check your details', 'Enter an email and a password with at least 8 characters.');
       return;
     }
     setLoading(true);
-    const { error } = await supabase.auth.signUp({ email, password });
-    if (error) {
-      Alert.alert('Sign Up Failed', error.message);
-    } else {
-      Alert.alert('Account Created', 'You are now signed in.');
-    }
-    setLoading(false);
+    try {
+      const { data, error } = await supabase.auth.signUp({ email: email.trim(), password });
+      if (error) throw error;
+      Alert.alert('Account created', data.session ? 'You are now signed in.' : 'Check your email to confirm your account, then return here to sign in.');
+    } catch (error) {
+      Alert.alert('Sign up failed', error.message);
+    } finally { setLoading(false); }
   };
 
   return (
@@ -61,7 +63,7 @@ export default function AuthScreen() {
           <Text style={s.tagline}>every receipt, accounted for</Text>
         </View>
 
-        {/* form card — double-bezel: outer shell + inner surface */}
+        {/* form card - double-bezel: outer shell + inner surface */}
         <View style={s.cardShell}>
           <View style={s.cardInner}>
             <Text style={s.formTitle}>
